@@ -4,6 +4,12 @@ globalThis.fetch = async (input, init) => {
   if (!String(input?.url ?? input).includes("generativelanguage")) return real(input, init);
   const body = JSON.parse(init.body);
   console.log("GEMINI", String(input), Object.keys(init.headers), body.contents[0].parts.map((p) => Object.keys(p)[0]));
-  const text = JSON.stringify({ candidates: [{ title: "The Thinker", reason: "Seated bronze nude, chin on hand." }, { title: "Auguste Rodin", reason: "The sculptor." }, { title: "Zzqx nonexistent page", reason: "x" }, { title: "Mercury", reason: "disambiguation" }] });
+  const prompt = body.contents[0].parts[0].text;
+  // At Tacoma Art Museum it answers as if the piece had no Wikipedia article.
+  const text = JSON.stringify(
+    prompt.includes("Museum: Tacoma")
+      ? { title: "Untitled Harbor", artist: "Auguste Rodin", label: "Untitled Harbor\nTest label, bronze", about: "A test description.", candidates: [{ article: "Auguste Rodin", exact: false, reason: "The maker." }] }
+      : { title: "The Thinker", artist: "Auguste Rodin", label: "", about: "A seated bronze man rests his chin on his hand.", candidates: [{ article: "The Thinker", exact: true, reason: "Seated bronze nude, chin on hand." }, { article: "Auguste Rodin", exact: false, reason: "The sculptor." }, { article: "Zzqx nonexistent page", exact: true, reason: "x" }] },
+  );
   return Response.json({ candidates: [{ content: { parts: [{ text: "hmm", thought: true }, { text }] } }] });
 };

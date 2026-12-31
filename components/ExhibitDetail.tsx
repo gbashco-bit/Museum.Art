@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Exhibit } from "@/lib/types";
 import Dialog from "./Dialog";
+import More from "./More";
 
 type Props = {
   exhibit: Exhibit;
@@ -16,14 +17,15 @@ export default function ExhibitDetail({ exhibit, mine, supabase, onClose, onChan
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [room, setRoom] = useState(exhibit.room_note ?? "");
   const image = exhibit.photo_url ?? exhibit.wikipedia_thumb;
 
-  async function setShared(shared: boolean) {
+  async function change(values: Partial<Exhibit>) {
     setBusy(true);
     setError("");
     const { error } = await supabase
       .from("exhibits")
-      .update({ visibility: shared ? "friends" : "private" })
+      .update(values)
       .eq("id", exhibit.id);
     setBusy(false);
     if (error) setError("That change was not saved. Try again.");
@@ -52,22 +54,39 @@ export default function ExhibitDetail({ exhibit, mine, supabase, onClose, onChan
         {exhibit.room_note && `, ${exhibit.room_note}`}
         <span>{new Date(exhibit.created_at).toLocaleDateString(undefined, { dateStyle: "long" })}</span>
       </p>
-      {exhibit.user_input && <p className="note">{mine ? "Your note" : "Their note"}: {exhibit.user_input}</p>}
+      {exhibit.user_input && <p className="note">{mine ? "You typed" : "They typed"}: {exhibit.user_input}</p>}
       {exhibit.wikipedia_summary && <p>{exhibit.wikipedia_summary}</p>}
       {exhibit.wikipedia_url ? (
         <a className="primary" href={exhibit.wikipedia_url} target="_blank" rel="noreferrer">Read on Wikipedia</a>
-      ) : (
+      ) : !exhibit.wikidata_id ? (
         <p className="small">Saved without an article.</p>
+      ) : null}
+      {exhibit.photo_note && <p className="note">{exhibit.photo_note}</p>}
+      {(exhibit.wikidata_id || exhibit.wikipedia_title) && (
+        <More
+          supabase={supabase}
+          id={exhibit.wikidata_id ?? null}
+          title={exhibit.wikipedia_title}
+          url={exhibit.wikipedia_url}
+          museum={{ name: exhibit.museum_name }}
+        />
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {mine && (
         <div className="owner">
+          <form className="room" onSubmit={(e) => { e.preventDefault(); change({ room_note: room.trim() || null }); }}>
+            <label>
+              Room or gallery
+              <input value={room} onChange={(e) => setRoom(e.target.value)} maxLength={120} />
+            </label>
+            <button className="secondary" disabled={busy || room.trim() === (exhibit.room_note ?? "")}>Save room</button>
+          </form>
           <label className="check">
             <input
               type="checkbox"
               checked={exhibit.visibility === "friends"}
               disabled={busy}
-              onChange={(e) => setShared(e.target.checked)}
+              onChange={(e) => change({ visibility: e.target.checked ? "friends" : "private" })}
             />
             Friends can see this, including the photo and note
           </label>

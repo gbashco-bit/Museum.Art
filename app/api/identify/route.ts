@@ -1,37 +1,44 @@
 import { signedInClient } from "@/lib/auth";
 import { geminiKey, geminiModel } from "@/lib/config";
-import { closestTitle, getArticle, searchArt } from "@/lib/wikipedia";
-import type { Article } from "@/lib/types";
+import { museumId, merge, searchCollection } from "@/lib/wikidata";
+import { closestTitle, getArticle, plain, searchArt } from "@/lib/wikipedia";
+import type { Article, Seen } from "@/lib/types";
 
 export const maxDuration = 60;
 
-type Guess = { title: string; reason: string };
+type Guess = { article: string; exact: boolean; reason: string };
+type Reply = { seen: Seen; guesses: Guess[] };
 
 const SCHEMA = {
   type: "object",
   properties: {
+    title: { type: "string", description: "Title of this piece, from the wall label if visible. Empty if unknown" },
+    artist: { type: "string", description: "Artist, maker or culture. Empty if unknown" },
+    label: { type: "string", description: "Wall label text, copied exactly. Empty if no label is readable" },
+    about: { type: "string", description: "Two or three plain sentences on what the piece shows and how it is made" },
     candidates: {
       type: "array",
       items: {
         type: "object",
         properties: {
-          title: { type: "string", description: "Exact English Wikipedia article title" },
+          article: { type: "string", description: "Exact English Wikipedia article title" },
+          exact: { type: "boolean", description: "True only if the article is about this very piece" },
           reason: { type: "string", description: "One short sentence on why it matches" },
         },
-        required: ["title", "reason"],
+        required: ["article", "exact", "reason"],
       },
     },
   },
-  required: ["candidates"],
+  required: ["title", "artist", "label", "about", "candidates"],
 };
 
-async function askGemini(text: string, museum: string, image?: string): Promise<Guess[]> {
+async function askGemini(text: string, museum: string, image?: string): Promise<Reply> {
   const parts: unknown[] = [
     {
       text: [
-        "A visitor is looking at a painting, sculpture or other museum piece and wants to read about it. Identify it and give up to 3 English Wikipedia article titles, best match first.",
+        "A visitor in a museum is looking at a painting, sculpture or other piece and wants to know about it. Identify it, and give up to 3 English Wikipedia article titles, best match first.",
         "Prefer the article about the exact object. If it probably has no article of its own, use the artist, maker, culture, species or object type.",
-        "Read any wall label visible in the photo. Do not claim certainty you do not have. Return an empty list if you cannot tell.",
+        "Read any wall label visible in the photo. Do not claim certainty you do not have. Leave out anything you cannot see or do not know, and return no candidates if you cannot tell.",
         `Museum: ${museum || "not given"}`,
         `Visitor's note: ${text || "none, use the photo"}`,
       ].join("\n"),
@@ -65,16 +72,24 @@ async function askGemini(text: string, museum: string, image?: string): Promise<
     .map((p: { text?: string }) => p.text ?? "")
     .join("");
   const parsed = JSON.parse(answer);
-  return Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, 3) : [];
+  const field = (name: string, max: number) => (typeof parsed[name] === "string" ? parsed[name].trim().slice(0, max) : "");
+  return {
+    seen: { title: field("title", 160), artist: field("artist", 160), label: field("label", 1200), about: field("about", 800) },
+    guesses: (Array.isArray(parsed.candidates) ? parsed.candidates : []).filter((c: Guess) => typeof c?.article === "string").slice(0, 3),
+  };
 }
 
-async function resolve(guess: Guess): Promise<Article | null> {
-  let article = await getArticle(guess.title);
+async function resolve(guess: Guess, seen: Seen): Promise<Article | null> {
+  let article = await getArticle(guess.article);
   if (!article) {
-    const closest = await closestTitle(guess.title);
+    const closest = await closestTitle(guess.article);
     article = closest ? await getArticle(closest) : null;
   }
-  return article && { ...article, reason: guess.reason };
+  if (!article) return null;
+  // The piece has no article of its own, so keep its name and link to the artist or subject.
+  if (!guess.exact && seen.title && plain(seen.title) !== plain(article.title))
+    return { ...article, title: seen.title, detail: seen.artist, thumb: null, about: article.title, reason: guess.reason };
+  return { ...article, reason: guess.reason };
 }
 
 export async function POST(request: Request) {
@@ -84,6 +99,7 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, 1000) : "";
   const museum = typeof body?.museum === "string" ? body.museum.trim().slice(0, 200) : "";
+  const place = typeof body?.museumId === "string" ? body.museumId : "";
   const image = typeof body?.image === "string" ? body.image : undefined;
   if (!text && !image) return Response.json({ error: "Add a photo, a name or a description." }, { status: 400 });
   if (image && (image.length > 3_000_000 || !/^[A-Za-z0-9+/=]+$/.test(image)))
@@ -92,6 +108,7 @@ export async function POST(request: Request) {
   // Typed words go straight to Wikipedia. Gemini is used only for photos, or when the visitor asks for it.
   const useAi = Boolean(image) || body?.ai === true;
   let guesses: Guess[] = [];
+  let seen: Seen | null = null;
   let notice = "";
   if (useAi && !geminiKey()) {
     notice = "Photo recognition needs GEMINI_API_KEY in Vercel.";
@@ -100,8 +117,8 @@ export async function POST(request: Request) {
       const { data: allowed, error } = await supabase.rpc("use_ai_lookup");
       if (error) throw new Error("Photo recognition is off until supabase/setup.sql has been run.");
       if (!allowed) throw new Error("This map has used its 100 photo lookups for today.");
-      guesses = await askGemini(text, museum, image);
-      if (!guesses.length) notice = "Gemini could not tell what this is.";
+      ({ guesses, seen } = await askGemini(text, museum, image));
+      if (!guesses.length && !seen.title) notice = "Gemini could not tell what this is.";
     } catch (error) {
       notice = error instanceof Error && !(error instanceof SyntaxError) && error.name !== "TimeoutError"
         ? error.message
@@ -110,17 +127,28 @@ export async function POST(request: Request) {
   }
 
   try {
-    const found = (await Promise.all(guesses.map(resolve))).filter((a): a is Article => Boolean(a));
-    let articles = found.filter((a, i) => found.findIndex((b) => b.url === a.url) === i);
-    const byAi = articles.length > 0;
-    let sure = byAi;
-    if (!byAi && text) {
+    const words = seen?.title || text;
+    // The museum's own list is a bonus: if it is slow or missing, the general search still answers.
+    const collection = words
+      ? await museumId(place, museum)
+          .then((id) => (id ? searchCollection(words, id) : []))
+          .catch((error) => (console.error("collection search failed", error), [] as Article[]))
+      : [];
+    const byAi = Boolean(seen && (guesses.length || seen.title));
+    let general: Article[] = [];
+    let sure = false;
+    if (seen && byAi) {
+      const reply = seen;
+      general = (await Promise.all(guesses.map((g) => resolve(g, reply)))).filter((a): a is Article => Boolean(a));
+      sure = general.length > 0;
+    } else if (text) {
       const search = await searchArt(text);
-      articles = search.articles;
+      general = search.articles;
       sure = search.sure;
-      if (notice && articles.length) notice += " Showing a plain Wikipedia search instead.";
+      if (notice && general.length) notice += " Showing a plain Wikipedia search instead.";
     }
-    return Response.json({ articles, notice, byAi, sure });
+    const { articles, exact, several } = merge(words, collection, general);
+    return Response.json({ articles, notice, byAi, seen: byAi ? seen : null, sure: exact || (sure && !several) });
   } catch (error) {
     console.error("wikipedia lookup failed", error);
     return Response.json({ error: "Wikipedia is not responding. Try again in a moment." }, { status: 502 });

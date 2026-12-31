@@ -21,7 +21,6 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
   const [museum, setMuseum] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const [lookups, setLookups] = useState(0);
   const [account, setAccount] = useState(false);
   const [signupsOpen, setSignupsOpen] = useState(false);
   const userId = session?.user.id;
@@ -118,20 +117,14 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
 
       <section className="look-area" aria-label="Look up a piece">
         <LookUp
-          key={`${userId}-${lookups}`}
+          key={userId}
           supabase={supabase}
           session={session}
           hasGemini={hasGemini}
           mine={mine}
-          onReset={() => setLookups((n) => n + 1)}
-          onSaved={async (id) => {
-            setLookups((n) => n + 1);
-            setWhose("mine");
-            setMuseum(null);
-            setView("map");
-            await load();
-            setOpen(id);
-          }}
+          ready={exhibits !== null || Boolean(error)}
+          onSaved={load}
+          onOpen={(id) => { setWhose("mine"); setMuseum(null); setOpen(id); }}
         />
       </section>
 

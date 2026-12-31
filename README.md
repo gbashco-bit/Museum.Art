@@ -1,6 +1,6 @@
 # Museum Map
 
-See a painting or sculpture, type its name or take a picture, and get the Wikipedia article. If you like it, save it to a map of the museums you have been to. Saved finds are private unless you share them with friends.
+Choose the museum you are in, take a picture of a piece or type its name, and read about it: what it is, when and how it was made, its story and its artist. If you like it, save it to your map. Saved finds are private unless you share them with friends.
 
 ## Set it up once
 
@@ -35,7 +35,9 @@ In Supabase, **Authentication > Users > Add user > Create new user**, tick **Aut
 
 - Supabase pauses free projects after a week without use. Open the Supabase dashboard to resume it.
 - Photos go to Google Gemini for recognition. On its free tier, Google may use that content to improve its products.
-- Typing a name searches Wikipedia directly. It never uses Gemini, so it has no daily limit and works without a Gemini key.
+- The museum stays chosen for 12 hours, or until you tap **Change**.
+- Pieces the museum lists on Wikidata come first. Not every museum lists its collection there, and smaller pieces may only show their artist.
+- Typing a name searches Wikipedia and Wikidata directly. It never uses Gemini, so it has no daily limit and works without a Gemini key.
 - Photos, and the **Ask Gemini** link, use Gemini. A photo is only stored if you save the find.
 - Gemini lookups stop at 100 a day for the whole map. The limit is in `supabase/setup.sql`.
 

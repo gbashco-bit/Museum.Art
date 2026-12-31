@@ -75,7 +75,7 @@ export const server = http.createServer(async (req, res) => {
         await as(uid, `insert into exhibits (${keys}) values (${keys.map((_, i) => `$${i + 1}`)})`, Object.values(row));
         return send(201);
       }
-      if (req.method === "PATCH") { await as(uid, "update exhibits set visibility = $1 where id = $2", [json().visibility, id]); return send(204); }
+      if (req.method === "PATCH") { const row = json(); const keys = Object.keys(row); await as(uid, `update exhibits set ${keys.map((k, i) => `${k} = $${i + 2}`)} where id = $1`, [id, ...Object.values(row)]); return send(204); }
       if (req.method === "DELETE") { await as(uid, "delete from exhibits where id = $1", [id]); return send(204); }
     }
     if (path === "/storage/v1/object/sign/exhibit-photos") {

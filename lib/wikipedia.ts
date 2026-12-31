@@ -20,15 +20,15 @@ async function getJson(url: string, timeout = 9000, fresh = false) {
  * Wikipedia sometimes answers "too busy" with a normal status. That must not look like "nothing found",
  * and must not be remembered, so these calls are never cached.
  */
-async function api(params: Record<string, string>) {
-  const url = "https://en.wikipedia.org/w/api.php?" + new URLSearchParams({ action: "query", format: "json", formatversion: "2", ...params });
+export async function api(params: Record<string, string>, host = "en.wikipedia.org") {
+  const url = `https://${host}/w/api.php?` + new URLSearchParams({ action: "query", format: "json", formatversion: "2", ...params });
   let problem: unknown;
   for (const wait of [0, 500, 1200]) {
     if (wait) await new Promise((done) => setTimeout(done, wait));
     try {
       const data = await getJson(url, 6000, true);
       if (!data?.error) return data;
-      problem = new Error(`Wikipedia: ${data.error.code ?? "unknown error"}`);
+      problem = new Error(`${host}: ${data.error.code ?? "unknown error"}`);
     } catch (error) {
       problem = error;
     }
@@ -43,6 +43,7 @@ export async function getArticle(title: string): Promise<Article | null> {
   );
   if (!page || page.type === "disambiguation" || !page.content_urls) return null;
   return {
+    id: page.wikibase_item ?? null,
     title: page.titles?.normalized ?? page.title,
     url: page.content_urls.desktop.page,
     summary: page.extract ?? "",
@@ -58,7 +59,7 @@ type Hit = {
   description?: string;
   extract?: string;
   thumbnail?: { source: string };
-  pageprops?: { disambiguation?: string };
+  pageprops?: { disambiguation?: string; wikibase_item?: string };
 };
 
 const ART =
@@ -68,12 +69,12 @@ const GENERIC =
   /^(outline|list|lists|timeline|index) of|art form|art genre|genre of|type of|movement|artworks that|sculpture primarily|art that|concept in|name given|creative work|technique|piece of art that|painting that|painting produced/i;
 const OTHER_MEDIA = /\b(film|album|song|single|novel|band|series|franchise|video game|episode)\b/i;
 
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\(.*?\)/g, "")
     .replace(/^(the|a|an|la|le|el) /, "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
 
 const LOOKUP = {
-  prop: "description|pageprops|pageimages|extracts|info", inprop: "url", ppprop: "disambiguation",
+  prop: "description|pageprops|pageimages|extracts|info", inprop: "url", ppprop: "disambiguation|wikibase_item",
   piprop: "thumbnail", pithumbsize: "500", exintro: "1", explaintext: "1", exlimit: "max",
 };
 
@@ -121,9 +122,13 @@ export async function searchArt(input: string, retry = true): Promise<{ articles
     else if (OTHER_MEDIA.test(about)) points -= 2;
     return points;
   };
-  const best = [...all.values()].sort((a, b) => score(b) - score(a)).slice(0, 4);
+  const about = (p: Hit) => `${p.description ?? ""} ${p.title}`;
+  const ranked = [...all.values()].sort((a, b) => score(b) - score(a));
+  // Films and albums only help when there is no artwork to show.
+  const best = ranked.filter((p) => !ranked.some((r) => ART.test(about(r))) || !OTHER_MEDIA.test(about(p)) || ART.test(p.description ?? "")).slice(0, 4);
   return {
     articles: best.map((p) => ({
+      id: p.pageprops?.wikibase_item ?? null,
       title: p.title,
       url: p.fullurl,
       summary: p.extract ?? "",
@@ -161,6 +166,7 @@ async function toMuseums(pages: Page[]): Promise<Museum[]> {
   return pages.map((p) => {
     const extra = fromWikidata[p.pageprops?.wikibase_item ?? ""];
     return {
+      id: p.pageprops?.wikibase_item ?? null,
       name: p.title,
       detail: p.description ?? "",
       lat: p.coordinates?.[0]?.lat ?? extra?.lat ?? null,
@@ -205,7 +211,7 @@ async function nearFromWikidata(lat: number, lng: number, km: number): Promise<M
     const name: string = row.itemLabel?.value ?? "";
     const point = /Point\((\S+) (\S+)\)/.exec(row.c?.value ?? "");
     if (!point || !name || /^Q\d+$/.test(name) || found.has(name)) continue;
-    found.set(name, { name, detail: row.itemDescription?.value ?? "", lat: Number(point[2]), lng: Number(point[1]) });
+    found.set(name, { id: /Q\d+$/.exec(row.item?.value ?? "")?.[0] ?? null, name, detail: row.itemDescription?.value ?? "", lat: Number(point[2]), lng: Number(point[1]) });
   }
   return [...found.values()];
 }
@@ -215,7 +221,8 @@ async function nearFromWikipedia(lat: number, lng: number): Promise<Museum[]> {
     generator: "search",
     gsrsearch: `nearcoord:5km,${lat},${lng} museum`,
     gsrlimit: "20",
-    prop: "coordinates|description",
+    prop: "coordinates|description|pageprops",
+    ppprop: "wikibase_item",
     colimit: "max",
   });
   return (await toMuseums(data?.query?.pages ?? [])).filter(
