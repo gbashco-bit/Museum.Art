@@ -23,5 +23,16 @@ assert.equal((await db.query("select 1 from storage.objects")).rows.length, 2);
 assert.equal((await db.query("select 1 from exhibits where title='hacked'")).rows.length, 1);
 await denied(as(null, "select 1 from exhibits"));
 assert.equal((await db.query("select public from storage.buckets")).rows[0].public, false);
+// Shared finds cannot carry unsafe links, and uploads are limited.
+for (const url of ["javascript:alert(1)", "https://evil.example/en.wikipedia.org/"])
+  await assert.rejects(as(ben, "insert into exhibits (title,museum_name,lat,lng,wikipedia_url) values ('t','m',1,1,$1)", [url]), /safe_content/);
+await assert.rejects(as(ben, "insert into exhibits (title,museum_name,lat,lng,wikipedia_thumb) values ('t','m',1,1,'https://evil.example/x.png')"), /safe_content/);
+assert.equal(Number((await db.query("select file_size_limit f from storage.buckets")).rows[0].f), 2097152);
+// The daily Gemini limit stops at 100 and cannot be reset or skipped.
+await denied(as(null, "select use_ai_lookup()"));
+await denied(as(ben, "update ai_usage set lookups = 0"));
+let ok = 0;
+for (let i = 0; i < 105; i++) if ((await as(ben, "select use_ai_lookup() as ok")).rows[0].ok) ok++;
+assert.equal(ok, 100);
 console.log("access rules pass");
 process.exit(0);

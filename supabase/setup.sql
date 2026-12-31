@@ -22,6 +22,20 @@ create table if not exists public.exhibits (
 -- Brings tables made by the earlier script up to date.
 alter table public.exhibits alter column user_id set default auth.uid();
 
+-- Shared finds may only link to Wikipedia and its image servers, and text stays a sensible size.
+alter table public.exhibits drop constraint if exists exhibits_safe_content;
+alter table public.exhibits add constraint exhibits_safe_content check (
+  (wikipedia_url is null or wikipedia_url ~ '^https://en\.wikipedia\.org/')
+  and (wikipedia_thumb is null or wikipedia_thumb ~ '^https://[a-z]+\.wikimedia\.org/')
+  and lat between -90 and 90
+  and lng between -180 and 180
+  and length(title) <= 300
+  and length(museum_name) <= 300
+  and coalesce(length(user_input), 0) <= 2000
+  and coalesce(length(room_note), 0) <= 300
+  and coalesce(length(wikipedia_summary), 0) <= 10000
+) not valid;
+
 alter table public.exhibits enable row level security;
 
 revoke all on public.exhibits from anon;
@@ -49,9 +63,11 @@ create policy "Delete own exhibits" on public.exhibits
   using ((select auth.uid()) = user_id);
 
 -- Private photo storage. Each person uploads into a folder named with their user id.
-insert into storage.buckets (id, name, public)
-values ('exhibit-photos', 'exhibit-photos', false)
-on conflict (id) do update set public = false;
+-- Only JPEGs up to 2 MB are accepted (the app sends about 200 KB).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('exhibit-photos', 'exhibit-photos', false, 2097152, array['image/jpeg'])
+on conflict (id) do update set
+  public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "Museum Map upload own photos" on storage.objects;
 create policy "Museum Map upload own photos" on storage.objects
@@ -84,3 +100,25 @@ create policy "Museum Map delete own photos" on storage.objects
     bucket_id = 'exhibit-photos'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
+
+-- Hard daily limit on Gemini lookups, shared by everyone on this map.
+create table if not exists public.ai_usage (
+  day date primary key,
+  lookups integer not null default 0
+);
+alter table public.ai_usage enable row level security;
+revoke all on public.ai_usage from anon, authenticated;
+
+create or replace function public.use_ai_lookup() returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  used integer;
+begin
+  insert into public.ai_usage as u (day, lookups) values (current_date, 1)
+  on conflict (day) do update set lookups = u.lookups + 1 where u.lookups < 100
+  returning u.lookups into used;
+  return used is not null;
+end;
+$$;
+revoke all on function public.use_ai_lookup() from public, anon;
+grant execute on function public.use_ai_lookup() to authenticated;

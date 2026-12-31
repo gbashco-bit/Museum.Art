@@ -7,14 +7,14 @@ export const USERS = {
   "ana@test.dev": "11111111-1111-4111-8111-111111111111",
   "ben@test.dev": "22222222-2222-4222-8222-222222222222",
 };
-export const state = { missingTable: false };
+export const state = { missingTable: false, signupsOpen: Boolean(process.env.SIGNUPS_OPEN) };
 export const db = new PGlite();
 await db.exec(`
   create role anon; create role authenticated;
   create schema auth; create schema storage;
   create table auth.users (id uuid primary key);
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.uid', true), '')::uuid $$;
-  create table storage.buckets (id text primary key, name text, public boolean);
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text, unique (bucket_id, name));
   alter table storage.objects enable row level security;
   create function storage.foldername(name text) returns text[] language sql immutable as $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
@@ -62,6 +62,8 @@ export const server = http.createServer(async (req, res) => {
       if (!id || password !== "museum-pass") return send(400, { code: "invalid_credentials", message: "Invalid login credentials" });
       return send(200, { access_token: token(id), token_type: "bearer", expires_in: 3600, refresh_token: "r-" + id, user: userOf(id) });
     }
+    if (path === "/auth/v1/settings") return send(200, { disable_signup: !state.signupsOpen });
+    if (path === "/rest/v1/rpc/use_ai_lookup") return send(200, (await as(uid, "select use_ai_lookup() as ok")).rows[0].ok);
     if (path === "/auth/v1/user") return uid ? send(200, userOf(uid)) : send(401, { message: "no" });
     if (path === "/auth/v1/logout") return send(204);
     if (path === "/rest/v1/exhibits") {

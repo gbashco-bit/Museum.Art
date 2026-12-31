@@ -306,7 +306,7 @@ export default function AddFind({ supabase, session, mine, hasGemini, onClose, o
             </label>
             <label className="check">
               <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
-              Friends can see this
+              Friends can see this, including the photo and note
             </label>
           </section>
 

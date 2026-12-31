@@ -1,8 +1,8 @@
-import { isSignedIn } from "@/lib/auth";
+import { signedInClient } from "@/lib/auth";
 import { museumsNear, searchMuseums } from "@/lib/wikipedia";
 
 export async function GET(request: Request) {
-  if (!(await isSignedIn(request))) return Response.json({ error: "Please sign in again." }, { status: 401 });
+  if (!(await signedInClient(request))) return Response.json({ error: "Please sign in again." }, { status: 401 });
   const params = new URL(request.url).searchParams;
   const q = params.get("q")?.trim();
   const lat = Number(params.get("lat"));

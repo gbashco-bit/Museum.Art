@@ -1,4 +1,4 @@
-import { isSignedIn } from "@/lib/auth";
+import { signedInClient } from "@/lib/auth";
 import { geminiKey, geminiModel } from "@/lib/config";
 import { getArticle, searchTitles } from "@/lib/wikipedia";
 import type { Article } from "@/lib/types";
@@ -46,7 +46,7 @@ async function askGemini(text: string, museum: string, image?: string): Promise<
       headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey() },
       body: JSON.stringify({
         contents: [{ role: "user", parts }],
-        generationConfig: { responseMimeType: "application/json", responseJsonSchema: SCHEMA },
+        generationConfig: { responseMimeType: "application/json", responseJsonSchema: SCHEMA, maxOutputTokens: 4096 },
       }),
       signal: AbortSignal.timeout(40000),
     },
@@ -78,7 +78,8 @@ async function resolve(guess: Guess): Promise<Article | null> {
 }
 
 export async function POST(request: Request) {
-  if (!(await isSignedIn(request))) return Response.json({ error: "Please sign in again." }, { status: 401 });
+  const supabase = await signedInClient(request);
+  if (!supabase) return Response.json({ error: "Please sign in again." }, { status: 401 });
 
   const body = await request.json().catch(() => null);
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, 1000) : "";
@@ -92,6 +93,9 @@ export async function POST(request: Request) {
   let notice = "";
   if (geminiKey()) {
     try {
+      const { data: allowed, error } = await supabase.rpc("use_ai_lookup");
+      if (error) throw new Error("Photo recognition is off until supabase/setup.sql has been run.");
+      if (!allowed) throw new Error("This map has used its 100 photo and description lookups for today.");
       guesses = await askGemini(text, museum, image);
     } catch (error) {
       notice = error instanceof Error && !(error instanceof SyntaxError) && error.name !== "TimeoutError"

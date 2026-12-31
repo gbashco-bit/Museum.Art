@@ -2,11 +2,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient, type Session } from "@supabase/supabase-js";
 import type { PublicConfig } from "@/lib/config";
+import { signupsAreOpen } from "@/lib/signups";
 import type { Exhibit } from "@/lib/types";
 import Account from "./Account";
 import AddFind from "./AddFind";
 import ExhibitDetail from "./ExhibitDetail";
 import MapView, { type Pin } from "./MapView";
+import SetupScreen from "./SetupScreen";
 import SignIn from "./SignIn";
 
 export default function App({ config, hasGemini }: { config: PublicConfig; hasGemini: boolean }) {
@@ -21,6 +23,7 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [account, setAccount] = useState(false);
+  const [signupsOpen, setSignupsOpen] = useState(false);
   const userId = session?.user.id;
 
   useEffect(() => {
@@ -35,6 +38,11 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
     });
     return () => data.subscription.unsubscribe();
   }, [supabase]);
+
+  useEffect(() => {
+    // If this check cannot run, sign-in itself reports the connection problem.
+    signupsAreOpen(config).then(setSignupsOpen, () => {});
+  }, [config]);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from("exhibits").select("*").order("created_at", { ascending: false });
@@ -75,6 +83,7 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
     return [...groups.values()];
   }, [shown]);
 
+  if (signupsOpen) return <SetupScreen signupsOpen />;
   if (session === undefined) return <main className="gate"><p role="status">Opening your map…</p></main>;
   if (!session) return <SignIn supabase={supabase} />;
 

@@ -69,7 +69,7 @@ export default function ExhibitDetail({ exhibit, mine, supabase, onClose, onChan
               disabled={busy}
               onChange={(e) => setShared(e.target.checked)}
             />
-            Friends can see this
+            Friends can see this, including the photo and note
           </label>
           {confirming ? (
             <div className="row">

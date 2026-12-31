@@ -8,7 +8,7 @@ Save things you liked in museums, with the Wikipedia article for each, pinned on
 
 1. Open your project at https://supabase.com/dashboard
 2. Open **SQL Editor**, paste everything from [`supabase/setup.sql`](supabase/setup.sql), and click **Run**. It is safe to run again.
-3. Open **Authentication > Sign In / Providers** and turn off **Allow new users to sign up**. Do not skip this: anyone who can sign up can see finds you share with friends.
+3. Open **Authentication > Sign In / Providers** and turn off **Allow new users to sign up**. The app stays locked until you do, because anyone who can sign up could see finds you share with friends.
 4. Open **Authentication > Users > Add user > Create new user**. Enter your email and a password, and tick **Auto Confirm User**.
 
 ### 2. Vercel (the website)
@@ -36,6 +36,14 @@ In Supabase, **Authentication > Users > Add user > Create new user**, tick **Aut
 - Supabase pauses free projects after a week without use. Open the Supabase dashboard to resume it.
 - Photos go to Google Gemini for recognition. On its free tier, Google may use that content to improve its products.
 - Without a Gemini key, typing a name or description still works; recognizing photos does not.
+
+- Photo and description lookups stop at 100 a day for the whole map. The limit is in `supabase/setup.sql`.
+
+## Keep it free
+
+- Vercel: stay on **Hobby** and do not start a Pro trial.
+- Supabase: keep the organization on **Free**.
+- Gemini: in [AI Studio > Projects](https://aistudio.google.com/projects), the key's project should show **Set up billing**. That means no billing account is attached. Leave it that way.
 
 ## Work on it locally
 
