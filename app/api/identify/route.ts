@@ -1,6 +1,6 @@
 import { signedInClient } from "@/lib/auth";
 import { geminiKey, geminiModel } from "@/lib/config";
-import { getArticle, searchTitles } from "@/lib/wikipedia";
+import { closestTitle, getArticle, searchArt } from "@/lib/wikipedia";
 import type { Article } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -29,7 +29,7 @@ async function askGemini(text: string, museum: string, image?: string): Promise<
   const parts: unknown[] = [
     {
       text: [
-        "A museum visitor wants to read about something they saw. Identify it and give up to 3 English Wikipedia article titles, best match first.",
+        "A visitor is looking at a painting, sculpture or other museum piece and wants to read about it. Identify it and give up to 3 English Wikipedia article titles, best match first.",
         "Prefer the article about the exact object. If it probably has no article of its own, use the artist, maker, culture, species or object type.",
         "Read any wall label visible in the photo. Do not claim certainty you do not have. Return an empty list if you cannot tell.",
         `Museum: ${museum || "not given"}`,
@@ -71,7 +71,7 @@ async function askGemini(text: string, museum: string, image?: string): Promise<
 async function resolve(guess: Guess): Promise<Article | null> {
   let article = await getArticle(guess.title);
   if (!article) {
-    const [closest] = await searchTitles(guess.title, 1);
+    const closest = await closestTitle(guess.title);
     article = closest ? await getArticle(closest) : null;
   }
   return article && { ...article, reason: guess.reason };
@@ -89,35 +89,38 @@ export async function POST(request: Request) {
   if (image && (image.length > 3_000_000 || !/^[A-Za-z0-9+/=]+$/.test(image)))
     return Response.json({ error: "That photo could not be read. Try another one." }, { status: 400 });
 
+  // Typed words go straight to Wikipedia. Gemini is used only for photos, or when the visitor asks for it.
+  const useAi = Boolean(image) || body?.ai === true;
   let guesses: Guess[] = [];
   let notice = "";
-  if (geminiKey()) {
+  if (useAi && !geminiKey()) {
+    notice = "Photo recognition needs GEMINI_API_KEY in Vercel.";
+  } else if (useAi) {
     try {
       const { data: allowed, error } = await supabase.rpc("use_ai_lookup");
       if (error) throw new Error("Photo recognition is off until supabase/setup.sql has been run.");
-      if (!allowed) throw new Error("This map has used its 100 photo and description lookups for today.");
+      if (!allowed) throw new Error("This map has used its 100 photo lookups for today.");
       guesses = await askGemini(text, museum, image);
+      if (!guesses.length) notice = "Gemini could not tell what this is.";
     } catch (error) {
       notice = error instanceof Error && !(error instanceof SyntaxError) && error.name !== "TimeoutError"
         ? error.message
         : "Photo recognition did not finish.";
     }
-  } else {
-    notice = "Photo recognition is off because GEMINI_API_KEY is not set in Vercel.";
   }
 
   try {
-    const usedAi = guesses.length > 0;
-    if (!usedAi && text) {
-      let titles = await searchTitles(text);
-      if (!titles.length && museum) titles = await searchTitles(`${text} ${museum}`);
-      guesses = titles.map((title) => ({ title, reason: "" }));
-      if (notice) notice += " These come from a plain Wikipedia search.";
-    }
     const found = (await Promise.all(guesses.map(resolve))).filter((a): a is Article => Boolean(a));
-    const articles = found.filter((a, i) => found.findIndex((b) => b.url === a.url) === i).slice(0, 4);
-    if (!articles.length && !text && notice) notice += " Type a name or description to search without it.";
-    return Response.json({ articles, notice });
+    let articles = found.filter((a, i) => found.findIndex((b) => b.url === a.url) === i);
+    const byAi = articles.length > 0;
+    let sure = byAi;
+    if (!byAi && text) {
+      const search = await searchArt(text);
+      articles = search.articles;
+      sure = search.sure;
+      if (notice && articles.length) notice += " Showing a plain Wikipedia search instead.";
+    }
+    return Response.json({ articles, notice, byAi, sure });
   } catch (error) {
     console.error("wikipedia lookup failed", error);
     return Response.json({ error: "Wikipedia is not responding. Try again in a moment." }, { status: 502 });

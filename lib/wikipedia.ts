@@ -5,15 +5,36 @@ const HEADERS = {
   "Api-User-Agent": "MuseumMap/1.0 (https://github.com/gbashco-bit/Museum.Art)",
 };
 
-async function getJson(url: string, timeout = 9000) {
-  const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(timeout), next: { revalidate: 86400 } });
+async function getJson(url: string, timeout = 9000, fresh = false) {
+  const res = await fetch(url, {
+    headers: HEADERS,
+    signal: AbortSignal.timeout(timeout),
+    ...(fresh ? { cache: "no-store" as const } : { next: { revalidate: 86400 } }),
+  });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Wikipedia returned ${res.status}`);
+  if (!res.ok) throw new Error(`${new URL(url).hostname} returned ${res.status}`);
   return res.json();
 }
 
-const api = (params: Record<string, string>) =>
-  getJson("https://en.wikipedia.org/w/api.php?" + new URLSearchParams({ action: "query", format: "json", formatversion: "2", ...params }));
+/**
+ * Wikipedia sometimes answers "too busy" with a normal status. That must not look like "nothing found",
+ * and must not be remembered, so these calls are never cached.
+ */
+async function api(params: Record<string, string>) {
+  const url = "https://en.wikipedia.org/w/api.php?" + new URLSearchParams({ action: "query", format: "json", formatversion: "2", ...params });
+  let problem: unknown;
+  for (const wait of [0, 500, 1200]) {
+    if (wait) await new Promise((done) => setTimeout(done, wait));
+    try {
+      const data = await getJson(url, 6000, true);
+      if (!data?.error) return data;
+      problem = new Error(`Wikipedia: ${data.error.code ?? "unknown error"}`);
+    } catch (error) {
+      problem = error;
+    }
+  }
+  throw problem;
+}
 
 /** Returns a real article or null. Disambiguation pages are not useful answers. */
 export async function getArticle(title: string): Promise<Article | null> {
@@ -26,12 +47,92 @@ export async function getArticle(title: string): Promise<Article | null> {
     url: page.content_urls.desktop.page,
     summary: page.extract ?? "",
     thumb: page.thumbnail?.source ?? null,
+    detail: page.description ?? "",
   };
 }
 
-export async function searchTitles(query: string, limit = 4): Promise<string[]> {
-  const data = await api({ list: "search", srsearch: query.slice(0, 280), srlimit: String(limit) });
-  return (data?.query?.search ?? []).map((hit: { title: string }) => hit.title);
+type Hit = {
+  title: string;
+  index: number;
+  fullurl: string;
+  description?: string;
+  extract?: string;
+  thumbnail?: { source: string };
+  pageprops?: { disambiguation?: string };
+};
+
+const ART =
+  /paint|sculpt|statue|artwork|fresco|woodblock|print by|engraving|etching|drawing|\bbust\b|relief|mural|tapestr|installation|triptych|altarpiece|portrait|mosaic|\bvase\b|ceramic|bronze|figurine|monument|artifact|artefact|stele|\bmask\b|readymade|collage|photograph/i;
+/** Articles about art in general, never the piece someone is standing in front of. */
+const GENERIC =
+  /^(outline|list|lists|timeline|index) of|art form|art genre|genre of|type of|movement|artworks that|sculpture primarily|art that|concept in|name given|creative work|technique|piece of art that|painting that|painting produced/i;
+const OTHER_MEDIA = /\b(film|album|song|single|novel|band|series|franchise|video game|episode)\b/i;
+
+const plain = (text: string) =>
+  text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\(.*?\)/g, "")
+    .replace(/^(the|a|an|la|le|el) /, "").replace(/[^\p{L}\p{N} ]/gu, "").trim();
+
+const LOOKUP = {
+  prop: "description|pageprops|pageimages|extracts|info", inprop: "url", ppprop: "disambiguation",
+  piprop: "thumbnail", pithumbsize: "500", exintro: "1", explaintext: "1", exlimit: "max",
+};
+
+async function hits(source: Record<string, string>): Promise<Hit[]> {
+  const data = await api({ ...source, ...LOOKUP });
+  return ((data?.query?.pages ?? []) as Hit[]).filter((p) => p.pageprops?.disambiguation === undefined);
+}
+
+/** Finds artworks by name or description, free and without AI. Paintings and sculptures rank above films and albums. */
+export async function searchArt(input: string, retry = true): Promise<{ articles: Article[]; sure: boolean }> {
+  // Quotes, colons and the like are search operators on Wikipedia, so they are dropped.
+  const query = input.replace(/[^\p{L}\p{N}\s'’.,-]/gu, " ").replace(/(^|\s)-+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!query) return { articles: [], sure: false };
+  const search = (gsrsearch: string) => hits({ generator: "search", gsrsearch, gsrlimit: "8" });
+  const [first, second] = await Promise.allSettled([
+    search(query),
+    search(`intitle:"${query}" (painting OR sculpture OR statue OR artwork)`),
+  ]);
+  const titled = second.status === "fulfilled" ? second.value : [];
+  // Matching titles by their first letters is a separate, lighter service, so it can work when full search is busy.
+  const any =
+    first.status === "fulfilled" ? first.value : titled.length ? [] : await hits({ generator: "prefixsearch", gpssearch: query, gpslimit: "8" });
+  if (first.status === "rejected" && !titled.length && !any.length) throw first.reason;
+  const all = new Map([...any, ...titled].map((p) => [p.title, p]));
+
+  if (!all.size && retry) {
+    const data = await api({ list: "search", srsearch: query, srlimit: "1", srinfo: "suggestion" });
+    const suggestion = data?.query?.searchinfo?.suggestion;
+    return suggestion ? searchArt(suggestion, false) : { articles: [], sure: false };
+  }
+
+  const wanted = plain(query);
+  const rank = (list: Hit[], title: string) => {
+    const hit = list.find((p) => p.title === title);
+    return hit ? (9 - hit.index) / 4 : 0;
+  };
+  const score = (p: Hit) => {
+    const title = plain(p.title);
+    const about = `${p.description ?? ""} ${/\((.*?)\)/.exec(p.title)?.[1] ?? ""}`;
+    let points = rank(any, p.title) + rank(titled, p.title);
+    if (title === wanted) points += 4;
+    else if (title.startsWith(wanted) || wanted.startsWith(title)) points += 2;
+    if (GENERIC.test(p.title) || GENERIC.test(p.description ?? "")) points -= 4;
+    else if (ART.test(about)) points += 5;
+    else if (OTHER_MEDIA.test(about)) points -= 2;
+    return points;
+  };
+  const best = [...all.values()].sort((a, b) => score(b) - score(a)).slice(0, 4);
+  return {
+    articles: best.map((p) => ({
+      title: p.title,
+      url: p.fullurl,
+      summary: p.extract ?? "",
+      thumb: p.thumbnail?.source ?? null,
+      detail: p.description ?? "",
+    })),
+    // Below this, the top result is neither an artwork nor a title match.
+    sure: best.length > 0 && score(best[0]) >= 4,
+  };
 }
 
 type Page = {
@@ -135,4 +236,9 @@ export async function museumsNear(rawLat: number, rawLng: number): Promise<Museu
   }
   if (!museums.length) museums = await nearFromWikipedia(lat, lng);
   return museums.sort(byDistance(rawLat, rawLng)).slice(0, 8);
+}
+
+export async function closestTitle(query: string): Promise<string | undefined> {
+  const data = await api({ list: "search", srsearch: query.slice(0, 280), srlimit: "1" });
+  return data?.query?.search?.[0]?.title;
 }

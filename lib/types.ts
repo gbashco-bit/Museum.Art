@@ -22,6 +22,7 @@ export type Article = {
   url: string;
   summary: string;
   thumb: string | null;
+  detail: string;
   reason?: string;
 };
 

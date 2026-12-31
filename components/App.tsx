@@ -5,8 +5,8 @@ import type { PublicConfig } from "@/lib/config";
 import { signupsAreOpen } from "@/lib/signups";
 import type { Exhibit } from "@/lib/types";
 import Account from "./Account";
-import AddFind from "./AddFind";
 import ExhibitDetail from "./ExhibitDetail";
+import LookUp from "./LookUp";
 import MapView, { type Pin } from "./MapView";
 import SetupScreen from "./SetupScreen";
 import SignIn from "./SignIn";
@@ -17,11 +17,11 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
   const [exhibits, setExhibits] = useState<Exhibit[] | null>(null);
   const [error, setError] = useState("");
   const [whose, setWhose] = useState<"mine" | "friends">("mine");
-  const [view, setView] = useState<"map" | "saved">("map");
+  const [view, setView] = useState<"look" | "map" | "saved">("look");
   const [museum, setMuseum] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [lookups, setLookups] = useState(0);
   const [account, setAccount] = useState(false);
   const [signupsOpen, setSignupsOpen] = useState(false);
   const userId = session?.user.id;
@@ -91,6 +91,7 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
   const list = museum
     ? shown.filter((e) => e.museum_name === museum)
     : shown.filter((e) => `${e.title} ${e.museum_name} ${e.user_input ?? ""}`.toLowerCase().includes(words));
+  const mine = (exhibits ?? []).filter((e) => e.user_id === userId);
   const current = exhibits?.find((e) => e.id === open);
 
   return (
@@ -105,16 +106,37 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
           ))}
         </div>
         <button type="button" className="quiet" onClick={() => setAccount(true)}>Account</button>
-        <button type="button" className="primary add" onClick={() => setAdding(true)}>Add a find</button>
       </header>
 
       <div className="segment tabs" role="group" aria-label="View">
-        <button type="button" aria-pressed={view === "map"} onClick={() => setView("map")}>Map</button>
-        <button type="button" aria-pressed={view === "saved"} onClick={() => { setView("saved"); setMuseum(null); }}>Saved</button>
+        {([["look", "Look up"], ["map", "Map"], ["saved", "Saved"]] as const).map(([key, label]) => (
+          <button key={key} type="button" className={`tab-${key}`} aria-pressed={view === key} onClick={() => { setView(key); setMuseum(null); }}>
+            {label}
+          </button>
+        ))}
       </div>
 
+      <section className="look-area" aria-label="Look up a piece">
+        <LookUp
+          key={`${userId}-${lookups}`}
+          supabase={supabase}
+          session={session}
+          hasGemini={hasGemini}
+          mine={mine}
+          onReset={() => setLookups((n) => n + 1)}
+          onSaved={async (id) => {
+            setLookups((n) => n + 1);
+            setWhose("mine");
+            setMuseum(null);
+            setView("map");
+            await load();
+            setOpen(id);
+          }}
+        />
+      </section>
+
       <section className="map-area">
-        <MapView pins={pins} selected={museum} onSelect={setMuseum} label="Map of museums with saved finds" />
+        <MapView pins={pins} selected={museum} onSelect={(key) => { setMuseum(key); setView("map"); }} label="Map of museums with saved finds" />
       </section>
 
       <section className="panel" aria-label="Saved finds">
@@ -143,7 +165,7 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
             <h2>{whose === "mine" ? "Nothing on the wall yet" : "No shared finds yet"}</h2>
             <p>
               {whose === "mine"
-                ? "Photograph something you like, or type its name. You choose the article and the museum, and it gets a red dot on the map."
+                ? "Look something up, then choose Save to my map. Each museum gets a red dot."
                 : "When a friend marks a find as visible to friends, it appears here."}
             </p>
           </div>
@@ -169,22 +191,6 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
         )}
       </section>
 
-      {adding && (
-        <AddFind
-          supabase={supabase}
-          session={session}
-          hasGemini={hasGemini}
-          mine={(exhibits ?? []).filter((e) => e.user_id === userId)}
-          onClose={() => setAdding(false)}
-          onSaved={async (id) => {
-            setAdding(false);
-            setWhose("mine");
-            setMuseum(null);
-            await load();
-            setOpen(id);
-          }}
-        />
-      )}
       {current && (
         <ExhibitDetail
           exhibit={current}
