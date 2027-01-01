@@ -27,6 +27,10 @@ assert.equal((await db.query("select public from storage.buckets")).rows[0].publ
 for (const url of ["javascript:alert(1)", "https://evil.example/en.wikipedia.org/"])
   await assert.rejects(as(ben, "insert into exhibits (title,museum_name,lat,lng,wikipedia_url) values ('t','m',1,1,$1)", [url]), /safe_content/);
 await assert.rejects(as(ben, "insert into exhibits (title,museum_name,lat,lng,wikipedia_thumb) values ('t','m',1,1,'https://evil.example/x.png')"), /safe_content/);
+for (const link of ["javascript:alert(1)", "data:text/html,x", "https://a b"])
+  await assert.rejects(as(ben, "insert into exhibits (title,museum_name,lat,lng,artist_link) values ('t','m',1,1,$1)", [link]), /safe_content/);
+await as(ana, "update exhibits set artist_name='A', artist_link='https://www.instagram.com/a/', artist_note='met at the market' where visibility='friends'");
+assert.equal(await n(ben, "select 1 from exhibits where artist_note is not null"), 1);
 assert.equal(Number((await db.query("select file_size_limit f from storage.buckets")).rows[0].f), 2097152);
 // The daily Gemini limit stops at 100 and cannot be reset or skipped.
 await denied(as(null, "select use_ai_lookup()"));

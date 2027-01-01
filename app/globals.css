@@ -154,6 +154,7 @@ figcaption { font-size: 0.875rem; color: var(--muted); }
 .visiting span { font-size: 0.875rem; color: var(--muted); }
 .saved { min-height: 44px; padding: 0 12px; background: var(--tint); border-radius: var(--radius); }
 .link { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 16px; border: 1px solid var(--field); border-radius: var(--radius); font-weight: 500; text-align: center; text-decoration: none; }
+.find-artist { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .label-text { display: grid; gap: 4px; padding: 16px; background: var(--wall); overflow-wrap: anywhere; white-space: pre-line; }
 .more, .more > section { display: grid; gap: 16px; }
 .more > section { border-top: 1px solid var(--line); padding-top: 20px; }

@@ -41,6 +41,8 @@ In Supabase, **Authentication > Users > Add user > Create new user**, tick **Aut
 - Photos, and the **Ask Gemini** link, use Gemini. A photo is only stored if you save the find.
 - Gemini lookups stop at 100 a day for the whole map. The limit is in `supabase/setup.sql`.
 
+- For an independent artist with no Wikipedia article, save the piece with your own title, notes, and their website or Instagram. The search buttons open Google in a new tab and cost nothing.
+
 ## Keep it free
 
 - Vercel: stay on **Hobby** and do not start a Pro trial.

@@ -89,7 +89,7 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
   const words = query.trim().toLowerCase();
   const list = museum
     ? shown.filter((e) => e.museum_name === museum)
-    : shown.filter((e) => `${e.title} ${e.museum_name} ${e.user_input ?? ""}`.toLowerCase().includes(words));
+    : shown.filter((e) => `${e.title} ${e.artist_name ?? ""} ${e.museum_name} ${e.user_input ?? ""}`.toLowerCase().includes(words));
   const mine = (exhibits ?? []).filter((e) => e.user_id === userId);
   const current = exhibits?.find((e) => e.id === open);
 
@@ -141,7 +141,7 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
         )}
         {!museum && !error && shown.length > 3 && (
           <div className="search">
-            <input type="search" aria-label="Search finds" placeholder="Search title or museum" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input type="search" aria-label="Search finds" placeholder="Search title, artist or museum" value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
         )}
         {error ? (
@@ -174,6 +174,7 @@ export default function App({ config, hasGemini }: { config: PublicConfig; hasGe
                   )}
                   <span>
                     <strong>{e.title}</strong>
+                    {e.artist_name && <span>{e.artist_name}</span>}
                     <span>{e.museum_name}</span>
                     {whose === "mine" && e.visibility === "friends" && <span className="small">Shared with friends</span>}
                   </span>

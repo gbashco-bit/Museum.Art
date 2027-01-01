@@ -4,6 +4,8 @@ import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import type { Article, Exhibit, Seen } from "@/lib/types";
 import { call, problem } from "@/lib/call";
 import { shrinkPhoto, toBase64 } from "@/lib/photo";
+import { artistLink } from "@/lib/link";
+import ArtistFields, { type ArtistEntry } from "./ArtistFields";
 import More from "./More";
 import PlacePicker, { type Place } from "./PlacePicker";
 
@@ -19,6 +21,7 @@ type Props = {
 };
 
 type Result = { articles: Article[]; notice: string; byAi: boolean; sure: boolean; seen: Seen | null };
+const NO_ARTIST: ArtistEntry = { name: "", link: "", note: "" };
 const VISIT_MS = 12 * 60 * 60 * 1000;
 
 /** The museum stays chosen for the rest of the day, even if the phone closes the page. */
@@ -39,6 +42,9 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
   const [result, setResult] = useState<Result | null>(null);
   const [chosen, setChosen] = useState<Article | null>(null);
   const [title, setTitle] = useState("");
+  const [artist, setArtist] = useState<ArtistEntry>(NO_ARTIST);
+  /** The visitor chose to describe the piece instead of using a match. */
+  const [own, setOwn] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState<"" | "words" | "photo" | "save">("");
   const [error, setError] = useState("");
@@ -64,6 +70,8 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
     setPhoto(null);
     setResult(null);
     setChosen(null);
+    setArtist(NO_ARTIST);
+    setOwn(false);
     setSaved(null);
     setError("");
   }
@@ -86,11 +94,13 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
       body: JSON.stringify({ ...request, museum: place?.name, museumId: place?.id }),
     });
     choose(next.sure ? next.articles[0] : null, next.seen?.title || request.text);
+    setArtist({ name: next.seen?.artist ?? "", link: next.seen?.link ?? "", note: "" });
     setResult(next);
   }
 
   function choose(article: Article | null, otherwise = "") {
     setSaved(null);
+    setOwn(false);
     setChosen(article);
     setTitle((article?.title ?? otherwise).trim().slice(0, 160));
   }
@@ -121,6 +131,7 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
   const save = () =>
     run("save", async () => {
       if (!place) return;
+      const link = chosen ? null : artistLink(artist.link);
       const id = crypto.randomUUID();
       const photoPath = photo ? `${session.user.id}/${id}.jpg` : null;
       if (photo && photoPath) {
@@ -147,6 +158,9 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
         wikipedia_summary: chosen?.summary.slice(0, 2000) || null,
         wikipedia_thumb: chosen?.thumb ?? null,
         photo_note: seen ? (seen.label ? `Wall label: ${seen.label}` : seen.about ? `Gemini's description: ${seen.about}` : null) : null,
+        artist_name: chosen ? null : artist.name.trim() || null,
+        artist_link: link,
+        artist_note: chosen ? null : artist.note.trim() || null,
         photo_path: photoPath,
         visibility: "private",
       });
@@ -174,6 +188,7 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
 
   const others = result?.articles.filter((a) => a !== chosen) ?? [];
   const seen = result?.seen;
+  const describing = !chosen && (own || !others.length);
   const photoButton = (label: string, camera: boolean) => (
     <label className={camera ? "file camera" : "file library"}>
       <input
@@ -194,7 +209,7 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
         <button type="button" className="quiet" disabled={Boolean(busy)} onClick={() => visit(null)}>Change</button>
       </div>
 
-      {(!result || busy === "photo" || (!chosen && !result.seen?.title)) && (
+      {(!result || busy === "photo" || (!chosen && !own && !seen?.title && !seen?.artist)) && (
         <section className="ask">
           {!busy && !result && <h2>What are you looking at?</h2>}
           <div className="photo-row">
@@ -238,15 +253,18 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
                 <button type="button" className="quiet start" onClick={() => alternatives.current?.scrollIntoView({ block: "start" })}>Not this one?</button>
               )}
             </div>
+          ) : describing ? (
+            <div>
+              <h2>Save it with your own notes</h2>
+              {!own && (hasGemini || !photo) && <p className="detail">{seen?.title || seen?.artist ? "It has no Wikipedia article that we could find." : "Nothing found on Wikipedia. Try another name above, or add what you know."}</p>}
+            </div>
           ) : seen?.title ? (
             <div>
               <h2>{seen.title}</h2>
               {seen.artist && <p className="detail">{seen.artist}</p>}
             </div>
           ) : (
-            (hasGemini || !photo) && (
-              <p>{others.length ? "More than one piece could match." : "Nothing found. Try the exact title or the artist from the wall label."}</p>
-            )
+            <p>More than one piece could match.</p>
           )}
 
           {saved ? (
@@ -254,13 +272,17 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
               <strong>Saved to your map</strong>
               <button type="button" className="quiet" onClick={() => onOpen(saved)}>Open it</button>
             </div>
-          ) : (chosen || seen?.title || !others.length) && (
+          ) : (chosen || describing) && (
             <>
-              {!chosen && !seen?.title && (
-                <label>
-                  Save it under your own title
-                  <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} />
-                </label>
+              {describing && (
+                <>
+                  <label>
+                    Title
+                    <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} placeholder="Or a few words to remember it by" />
+                  </label>
+                  <ArtistFields value={artist} onChange={setArtist} />
+                  {photo && (seen?.artist || seen?.link) && <p className="small">Gemini filled in what it could read from your photo. Check it before you save.</p>}
+                </>
               )}
               <button type="button" className="primary" disabled={Boolean(busy) || !title.trim()} onClick={save}>
                 {busy === "save" ? "Saving…" : "Save to my map"}
@@ -301,6 +323,11 @@ export default function LookUp({ supabase, session, mine, ready, hasGemini, onSa
                 ))}
               </ul>
             </div>
+          )}
+          {!describing && !saved && (
+            <button type="button" className="quiet start" disabled={Boolean(busy)} onClick={() => { choose(null, seen?.title || text); setOwn(true); answer.current?.scrollIntoView({ block: "start" }); }}>
+              Not listed? Add it yourself
+            </button>
           )}
           {!photo && !result.byAi && hasGemini && text.trim() && (
             <button type="button" className="quiet start" disabled={Boolean(busy)} onClick={() => run("words", () => lookUp({ text, ai: true }))}>

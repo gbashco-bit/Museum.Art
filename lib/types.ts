@@ -13,6 +13,9 @@ export type Exhibit = {
   wikipedia_thumb: string | null;
   wikidata_id?: string | null;
   photo_note?: string | null;
+  artist_name?: string | null;
+  artist_link?: string | null;
+  artist_note?: string | null;
   photo_path: string | null;
   visibility: "private" | "friends";
   created_at: string;
@@ -43,6 +46,6 @@ export type About = {
 };
 
 /** What Gemini read or saw in a photo. */
-export type Seen = { title: string; artist: string; label: string; about: string };
+export type Seen = { title: string; artist: string; label: string; about: string; link: string };
 
 export type Museum = { id: string | null; name: string; detail: string; lat: number | null; lng: number | null };

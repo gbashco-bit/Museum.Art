@@ -15,6 +15,7 @@ const SCHEMA = {
     title: { type: "string", description: "Title of this piece, from the wall label if visible. Empty if unknown" },
     artist: { type: "string", description: "Artist, maker or culture. Empty if unknown" },
     label: { type: "string", description: "Wall label text, copied exactly. Empty if no label is readable" },
+    link: { type: "string", description: "The artist's website or @Instagram name, only if it is printed or written in the photo. Empty otherwise" },
     about: { type: "string", description: "Two or three plain sentences on what the piece shows and how it is made" },
     candidates: {
       type: "array",
@@ -29,7 +30,7 @@ const SCHEMA = {
       },
     },
   },
-  required: ["title", "artist", "label", "about", "candidates"],
+  required: ["title", "artist", "label", "link", "about", "candidates"],
 };
 
 async function askGemini(text: string, museum: string, image?: string): Promise<Reply> {
@@ -38,6 +39,7 @@ async function askGemini(text: string, museum: string, image?: string): Promise<
       text: [
         "A visitor in a museum is looking at a painting, sculpture or other piece and wants to know about it. Identify it, and give up to 3 English Wikipedia article titles, best match first.",
         "Prefer the article about the exact object. If it probably has no article of its own, use the artist, maker, culture, species or object type.",
+        "If it looks like the work of an independent artist who has no article, return no candidates. Still give the title, artist, and any website or Instagram name you can read.",
         "Read any wall label visible in the photo. Do not claim certainty you do not have. Leave out anything you cannot see or do not know, and return no candidates if you cannot tell.",
         `Museum: ${museum || "not given"}`,
         `Visitor's note: ${text || "none, use the photo"}`,
@@ -74,7 +76,7 @@ async function askGemini(text: string, museum: string, image?: string): Promise<
   const parsed = JSON.parse(answer);
   const field = (name: string, max: number) => (typeof parsed[name] === "string" ? parsed[name].trim().slice(0, max) : "");
   return {
-    seen: { title: field("title", 160), artist: field("artist", 160), label: field("label", 1200), about: field("about", 800) },
+    seen: { title: field("title", 160), artist: field("artist", 160), label: field("label", 1200), about: field("about", 800), link: field("link", 300) },
     guesses: (Array.isArray(parsed.candidates) ? parsed.candidates : []).filter((c: Guess) => typeof c?.article === "string").slice(0, 3),
   };
 }
@@ -118,7 +120,7 @@ export async function POST(request: Request) {
       if (error) throw new Error("Photo recognition is off until supabase/setup.sql has been run.");
       if (!allowed) throw new Error("This map has used its 100 photo lookups for today.");
       ({ guesses, seen } = await askGemini(text, museum, image));
-      if (!guesses.length && !seen.title) notice = "Gemini could not tell what this is.";
+      if (!guesses.length && !seen.title && !seen.artist) notice = "Gemini could not tell what this is.";
     } catch (error) {
       notice = error instanceof Error && !(error instanceof SyntaxError) && error.name !== "TimeoutError"
         ? error.message
@@ -134,7 +136,7 @@ export async function POST(request: Request) {
           .then((id) => (id ? searchCollection(words, id) : []))
           .catch((error) => (console.error("collection search failed", error), [] as Article[]))
       : [];
-    const byAi = Boolean(seen && (guesses.length || seen.title));
+    const byAi = Boolean(seen && (guesses.length || seen.title || seen.artist));
     let general: Article[] = [];
     let sure = false;
     if (seen && byAi) {

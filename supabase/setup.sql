@@ -23,14 +23,21 @@ create table if not exists public.exhibits (
 alter table public.exhibits alter column user_id set default auth.uid();
 alter table public.exhibits add column if not exists wikidata_id text;
 alter table public.exhibits add column if not exists photo_note text;
+alter table public.exhibits add column if not exists artist_name text;
+alter table public.exhibits add column if not exists artist_link text;
+alter table public.exhibits add column if not exists artist_note text;
 
--- Shared finds may only link to Wikipedia and its image servers, and text stays a sensible size.
+-- Articles and images may only come from Wikipedia. An artist's own link must be a web address, and text stays a sensible size.
 alter table public.exhibits drop constraint if exists exhibits_safe_content;
 alter table public.exhibits add constraint exhibits_safe_content check (
   (wikipedia_url is null or wikipedia_url ~ '^https://en\.wikipedia\.org/')
   and (wikipedia_thumb is null or wikipedia_thumb ~ '^https://[a-z]+\.wikimedia\.org/')
   and (wikidata_id is null or wikidata_id ~ '^Q[0-9]+$')
   and coalesce(length(photo_note), 0) <= 3000
+  and (artist_link is null or artist_link ~ '^https?://[^\s]+$')
+  and coalesce(length(artist_link), 0) <= 300
+  and coalesce(length(artist_name), 0) <= 160
+  and coalesce(length(artist_note), 0) <= 2000
   and lat between -90 and 90
   and lng between -180 and 180
   and length(title) <= 300
